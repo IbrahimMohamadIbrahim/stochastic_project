@@ -304,6 +304,92 @@ print(f"\nProbability of being in Checkout after {LARGE_N} steps "
 
 
 # %%
+# R4: Steady-state analysis (solve pi = pi * P, sum(pi) = 1)
+n_states = len(STATES)
+A_steady = (P.to_numpy(dtype=float).T - np.eye(n_states))
+A_steady[-1, :] = 1.0
+b_steady = np.zeros(n_states)
+b_steady[-1] = 1.0
+
+pi_steady_values = np.linalg.solve(A_steady, b_steady)
+pi_steady = pd.Series(pi_steady_values, index=STATES, name="steady_state_pi")
+
+print("\n=== R4: Steady-State Analysis ===")
+print("Solved steady-state distribution pi (pi = pi * P, sum(pi) = 1):")
+display(pi_steady.to_frame().round(6))
+
+steady_residual = np.max(np.abs(pi_steady_values @ P.to_numpy(dtype=float) - pi_steady_values))
+convergence_diff = np.max(np.abs(P_powers[LARGE_N].to_numpy(dtype=float) - pi_steady_values))
+print(f"Max |pi * P - pi|: {steady_residual:.2e}")
+print(f"Max |P^{LARGE_N} - ones * pi^T|: {convergence_diff:.2e}")
+print(
+    f"Interpretation: Because '{TERMINAL_STATE}' is the single absorbing state reachable from "
+    "all transient states, P^n converges to a matrix whose every row equals "
+    f"{np.round(pi_steady_values, 4).tolist()} (all customers eventually reach '{TERMINAL_STATE}')."
+)
+
+
+# %%
+# R5: Absorption analysis (Canonical form, N = (I - Q)^(-1), B = N * R, t = N * 1)
+ABSORBING_STATES = [TERMINAL_STATE]
+TRANSIENT_STATES = [s for s in STATES if s not in ABSORBING_STATES]
+CANONICAL_STATES = TRANSIENT_STATES + ABSORBING_STATES
+
+P_canonical = P.loc[CANONICAL_STATES, CANONICAL_STATES]
+Q = P_canonical.loc[TRANSIENT_STATES, TRANSIENT_STATES]
+R = P_canonical.loc[TRANSIENT_STATES, ABSORBING_STATES]
+
+I_minus_Q = np.eye(len(TRANSIENT_STATES)) - Q.to_numpy(dtype=float)
+N = pd.DataFrame(np.linalg.inv(I_minus_Q), index=TRANSIENT_STATES, columns=TRANSIENT_STATES)
+B = N @ R
+t = N.sum(axis=1).to_frame("expected_steps_to_absorption")
+
+print("\n=== R5: Absorption Analysis ===")
+print("Canonical transition matrix P (transient states first, absorbing states last):")
+display(P_canonical.round(4))
+
+print("\nTransient submatrix Q:")
+display(Q.round(4))
+
+print("\nTransient-to-absorbing submatrix R:")
+display(R.round(4))
+
+print("\nFundamental matrix N = (I - Q)^(-1) (expected visits to state j starting from state i):")
+display(N.round(4))
+
+print("\nAbsorption probabilities B = N * R:")
+display(B.round(4))
+
+print("\nExpected number of steps until absorption t = N * 1:")
+display(t.round(4))
+
+longest_start = t["expected_steps_to_absorption"].idxmax()
+shortest_start = t["expected_steps_to_absorption"].idxmin()
+overall_expected_steps = float((pi0[TRANSIENT_STATES] * t["expected_steps_to_absorption"]).sum())
+print(
+    f"Interpretation: Every transient starting state reaches '{TERMINAL_STATE}' with probability 1.0000.\n"
+    f"Starting from '{longest_start}' takes the most expected steps ({t.loc[longest_start, 'expected_steps_to_absorption']:.3f}), "
+    f"while '{shortest_start}' takes the fewest ({t.loc[shortest_start, 'expected_steps_to_absorption']:.3f}).\n"
+    f"Overall expected steps to absorption from initial distribution pi_0: {overall_expected_steps:.3f}."
+)
+
+plt.figure(figsize=(8, 6))
+sns.heatmap(N, annot=True, fmt=".3f", cmap="Oranges", linewidths=0.5, square=True)
+plt.title("Fundamental Matrix N = (I - Q)^(-1)")
+plt.xlabel("Visited transient state")
+plt.ylabel("Starting transient state")
+finish_plot("fundamental_matrix_N_heatmap")
+
+plt.figure(figsize=(8, 5))
+t["expected_steps_to_absorption"].plot(kind="bar", color="teal")
+plt.title(f"Expected Steps Until Absorption ({TERMINAL_STATE})")
+plt.xlabel("Starting state")
+plt.ylabel("Expected steps")
+plt.xticks(rotation=0)
+finish_plot("expected_steps_to_absorption")
+
+
+# %%
 transition_counts.to_csv(os.path.join(OUTPUT_FOLDER, "transition_counts.csv"))
 P.to_csv(os.path.join(OUTPUT_FOLDER, "transition_matrix_P.csv"))
 
@@ -313,6 +399,11 @@ for n, matrix in P_powers.items():
 pi0.to_frame("probability").to_csv(os.path.join(OUTPUT_FOLDER, "initial_distribution_pi0.csv"))
 distribution_plot.to_csv(os.path.join(OUTPUT_FOLDER, "state_distributions_after_n.csv"))
 checkout_probability_table.to_csv(os.path.join(OUTPUT_FOLDER, "checkout_probabilities.csv"))
+pi_steady.to_frame().to_csv(os.path.join(OUTPUT_FOLDER, "steady_state_pi.csv"))
+P_canonical.to_csv(os.path.join(OUTPUT_FOLDER, "canonical_P.csv"))
+N.to_csv(os.path.join(OUTPUT_FOLDER, "fundamental_matrix_N.csv"))
+B.to_csv(os.path.join(OUTPUT_FOLDER, "absorption_probabilities_B.csv"))
+t.to_csv(os.path.join(OUTPUT_FOLDER, "expected_steps_t.csv"))
 journeys.reset_index(name="journey").to_csv(
     os.path.join(OUTPUT_FOLDER, "cleaned_customer_journeys.csv"), index=False)
 
